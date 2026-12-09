@@ -1,9 +1,10 @@
 <p align="center">
-  <img src="./profile/pixel-avatar.png" width="192" alt="原创像素风动漫角色头像">
+  <img src="./profile/taiga-pixel.png" width="192" alt="逢坂大河 16-bit 像素风头像">
 </p>
 
 <h1 align="center">EdDYON</h1>
 
+<p align="center">🐯 逢坂大河 · 掌中猛虎</p>
 <p align="center">二次元 · Minecraft · 自然观察 · 鸟类</p>
 <p align="center"><code>Java</code> · <code>Python</code> · <code>ROS</code></p>
 

@@ -21,7 +21,7 @@ jobs:
         uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
         with:
           card: stats
-          options: "username=${{ github.repository_owner }}&show_icons=true&include_all_commits=true&theme=radical"
+          options: "username=${{ github.repository_owner }}&show_icons=true&include_all_commits=true&theme=gruvbox"
           path: profile/stats.svg
           core_version: 2.3.1
           fail_on_error: true
@@ -31,7 +31,7 @@ jobs:
         uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
         with:
           card: top-langs
-          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=radical"
+          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=gruvbox"
           path: profile/top-langs.svg
           core_version: 2.3.1
           fail_on_error: true
