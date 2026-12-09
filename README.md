@@ -10,7 +10,7 @@
   <img src="https://assets.mcasset.cloud/1.21.1/assets/minecraft/textures/item/lantern.png" width="48" height="48" alt="Minecraft 原版灯笼图标">
 </p>
 
-<p align="center">你好，我是 EdDYON。喜欢在方块世界里探索，也喜欢自然、鸟类和动手创造。</p>
+<p align="center">你好，我是 EdDYON。</p>
 
 # About Me
 
