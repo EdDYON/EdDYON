@@ -4,8 +4,8 @@
 
 <h1 align="center">EdDYON</h1>
 
-<p align="center">🐯 逢坂大河 · 掌中猛虎</p>
-<p align="center">二次元 · Minecraft · 自然观察 · 鸟类</p>
+<p align="center"></p>
+<p align="center"></p>
 <p align="center"><code>Java</code> · <code>Python</code> · <code>ROS</code></p>
 
 <p align="center">
