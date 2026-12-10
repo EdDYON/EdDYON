@@ -21,13 +21,17 @@ FRAMES_PER_SEASON = 45
 FADE_FRAMES = 6
 HOLD_FRAMES = FRAMES_PER_SEASON - FADE_FRAMES
 BLINK_START_FRAME = 30
-BLINK_DURATION_FRAMES = 2
 assert FRAMES_PER_SEASON * len(SCENES) == FRAMES_PER_SECOND * LOOP_DURATION_MS // 1000
 
 
 def load_layers(
     asset_dir: Path,
-) -> tuple[dict[str, Image.Image], Image.Image, Image.Image, list[Image.Image]]:
+) -> tuple[
+    dict[str, Image.Image],
+    Image.Image,
+    tuple[Image.Image, Image.Image, Image.Image],
+    list[Image.Image],
+]:
     backgrounds: dict[str, Image.Image] = {}
     for season in SCENES:
         path = asset_dir / f"background-{season}.png"
@@ -43,19 +47,20 @@ def load_layers(
         SIZE, Image.Resampling.LANCZOS
     )
 
-    blink_path = asset_dir / "character-taiga-blink.png"
-    if not blink_path.is_file():
-        raise FileNotFoundError(f"Missing closed-eye character layer: {blink_path}")
-    blink_character = Image.open(blink_path).convert("RGBA").resize(
-        SIZE, Image.Resampling.LANCZOS
-    )
+    blink_layers: list[Image.Image] = []
+    for name in ("character-taiga-blink-half.png", "character-taiga-blink.png"):
+        with Image.open(asset_dir / name) as layer:
+            blink_layers.append(
+                layer.convert("RGBA").resize(SIZE, Image.Resampling.LANCZOS)
+            )
+    half_closed, closed = blink_layers
 
     leaves_dir = asset_dir / "leaves"
     leaf_paths = sorted(leaves_dir.glob("leaf-*.png"))
     if len(leaf_paths) < 4:
         raise FileNotFoundError(f"Expected four leaf sprites in {leaves_dir}")
     leaves = [Image.open(path).convert("RGBA") for path in leaf_paths[:4]]
-    return backgrounds, character, blink_character, leaves
+    return backgrounds, character, (half_closed, closed, half_closed), leaves
 
 
 def make_scene(
@@ -117,7 +122,7 @@ def draw_snow(frame: Image.Image, local_frame: int) -> None:
 def build_frames(
     backgrounds: dict[str, Image.Image],
     character: Image.Image,
-    blink_character: Image.Image,
+    blink_frames: tuple[Image.Image, Image.Image, Image.Image],
     leaves: list[Image.Image],
 ) -> tuple[list[Image.Image], list[int]]:
     frames: list[Image.Image] = []
@@ -126,31 +131,28 @@ def build_frames(
         next_season = SCENES[(season_index + 1) % len(SCENES)]
 
         for segment_frame in range(HOLD_FRAMES):
+            blink_index = segment_frame - BLINK_START_FRAME
             current_character = (
-                blink_character
-                if BLINK_START_FRAME <= segment_frame < BLINK_START_FRAME + BLINK_DURATION_FRAMES
+                blink_frames[blink_index]
+                if 0 <= blink_index < len(blink_frames)
                 else character
             )
             # The first six seasonal motion samples are visible during the incoming fade.
             phase_frame = FADE_FRAMES + segment_frame
-            frames.append(make_scene(season, phase_frame, backgrounds, current_character, leaves))
+            frames.append(
+                make_scene(season, phase_frame, backgrounds, current_character, leaves)
+            )
 
         for step in range(FADE_FRAMES):
-            segment_frame = HOLD_FRAMES + step
-            current_character = (
-                blink_character
-                if BLINK_START_FRAME <= segment_frame < BLINK_START_FRAME + BLINK_DURATION_FRAMES
-                else character
-            )
             from_frame = make_scene(
                 season,
                 FRAMES_PER_SEASON + step,
                 backgrounds,
-                current_character,
+                character,
                 leaves,
             )
             to_frame = make_scene(
-                next_season, step, backgrounds, current_character, leaves
+                next_season, step, backgrounds, character, leaves
             )
             blend = (step + 1) / FADE_FRAMES
             frames.append(Image.blend(from_frame, to_frame, blend))
@@ -235,7 +237,8 @@ def save_gif(
         duration=durations,
         loop=0,
         optimize=True,
-        disposal=2,
+        # Keep the previous canvas so unchanged pixels can be omitted.
+        disposal=1,
     )
 
 
@@ -254,8 +257,8 @@ def main() -> None:
     if not 32 <= args.colors <= 256:
         parser.error("--colors must be between 32 and 256")
 
-    backgrounds, character, blink_character, leaves = load_layers(args.asset_dir)
-    frames, durations = build_frames(backgrounds, character, blink_character, leaves)
+    backgrounds, character, blink_frames, leaves = load_layers(args.asset_dir)
+    frames, durations = build_frames(backgrounds, character, blink_frames, leaves)
     save_gif(frames, durations, args.output, width=args.width, colors=args.colors)
     if args.contact_sheet:
         save_contact_sheet(args.contact_sheet, backgrounds, character, leaves)
