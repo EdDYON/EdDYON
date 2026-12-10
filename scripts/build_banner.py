@@ -17,6 +17,8 @@ SIZE = (1248, 416)
 HOLD_FRAMES = 5
 FADE_FRAMES = 4
 FRAME_DURATION_MS = 130
+LOOP_DURATION_MS = 15_000
+GIF_TIME_QUANTUM_MS = 10
 
 
 def load_layers(asset_dir: Path) -> tuple[dict[str, Image.Image], Image.Image, list[Image.Image]]:
@@ -130,6 +132,29 @@ def build_frames(
     return frames, durations
 
 
+def fit_loop_duration(durations: list[int], target_ms: int) -> list[int]:
+    """Scale frame delays to an exact loop duration in GIF's 10 ms time units."""
+    if target_ms <= 0 or target_ms % GIF_TIME_QUANTUM_MS:
+        raise ValueError(f"target_ms must be a positive multiple of {GIF_TIME_QUANTUM_MS}")
+
+    source_ticks = [max(1, duration // GIF_TIME_QUANTUM_MS) for duration in durations]
+    source_total = sum(source_ticks)
+    target_ticks = target_ms // GIF_TIME_QUANTUM_MS
+
+    scaled = [divmod(ticks * target_ticks, source_total) for ticks in source_ticks]
+    output_ticks = [base for base, _ in scaled]
+    remainder = target_ticks - sum(output_ticks)
+    order = sorted(
+        range(len(durations)),
+        key=lambda index: (scaled[index][1], -index),
+        reverse=True,
+    )
+    for index in order[:remainder]:
+        output_ticks[index] += 1
+
+    return [ticks * GIF_TIME_QUANTUM_MS for ticks in output_ticks]
+
+
 def save_contact_sheet(
     output: Path,
     backgrounds: dict[str, Image.Image],
@@ -203,11 +228,15 @@ def main() -> None:
 
     backgrounds, character, leaves = load_layers(args.asset_dir)
     frames, durations = build_frames(backgrounds, character, leaves)
+    durations = fit_loop_duration(durations, LOOP_DURATION_MS)
     save_gif(frames, durations, args.output, width=args.width, colors=args.colors)
     if args.contact_sheet:
         save_contact_sheet(args.contact_sheet, backgrounds, character, leaves)
     height = round(args.width * SIZE[1] / SIZE[0])
-    print(f"Wrote {args.output} ({len(frames)} frames, {args.width}x{height})")
+    print(
+        f"Wrote {args.output} ({len(frames)} frames, {args.width}x{height}, "
+        f"{sum(durations) / 1000:.2f}s per loop)"
+    )
     if args.contact_sheet:
         print(f"Wrote {args.contact_sheet}")
 
