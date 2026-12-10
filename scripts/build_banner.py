@@ -14,14 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET_DIR = ROOT / "profile" / "layers"
 SCENES = ("spring", "summer", "autumn", "winter")
 SIZE = (1248, 416)
-HOLD_FRAMES = 5
-FADE_FRAMES = 4
-FRAME_DURATION_MS = 130
+FRAMES_PER_SECOND = 12
 LOOP_DURATION_MS = 15_000
-GIF_TIME_QUANTUM_MS = 10
+FRAME_TIME_QUANTUM_MS = 10
+FRAMES_PER_SEASON = 45
+FADE_FRAMES = 6
+HOLD_FRAMES = FRAMES_PER_SEASON - FADE_FRAMES
+BLINK_START_FRAME = 30
+BLINK_DURATION_FRAMES = 2
+assert FRAMES_PER_SEASON * len(SCENES) == FRAMES_PER_SECOND * LOOP_DURATION_MS // 1000
 
 
-def load_layers(asset_dir: Path) -> tuple[dict[str, Image.Image], Image.Image, list[Image.Image]]:
+def load_layers(
+    asset_dir: Path,
+) -> tuple[dict[str, Image.Image], Image.Image, Image.Image, list[Image.Image]]:
     backgrounds: dict[str, Image.Image] = {}
     for season in SCENES:
         path = asset_dir / f"background-{season}.png"
@@ -37,12 +43,19 @@ def load_layers(asset_dir: Path) -> tuple[dict[str, Image.Image], Image.Image, l
         SIZE, Image.Resampling.LANCZOS
     )
 
+    blink_path = asset_dir / "character-taiga-blink.png"
+    if not blink_path.is_file():
+        raise FileNotFoundError(f"Missing closed-eye character layer: {blink_path}")
+    blink_character = Image.open(blink_path).convert("RGBA").resize(
+        SIZE, Image.Resampling.LANCZOS
+    )
+
     leaves_dir = asset_dir / "leaves"
     leaf_paths = sorted(leaves_dir.glob("leaf-*.png"))
     if len(leaf_paths) < 4:
         raise FileNotFoundError(f"Expected four leaf sprites in {leaves_dir}")
     leaves = [Image.open(path).convert("RGBA") for path in leaf_paths[:4]]
-    return backgrounds, character, leaves
+    return backgrounds, character, blink_character, leaves
 
 
 def make_scene(
@@ -65,7 +78,7 @@ def make_scene(
 
 def draw_autumn_leaves(frame: Image.Image, local_frame: int, leaves: list[Image.Image]) -> None:
     # Use four distinct extracted leaves with separate wind paths; no duplicated sprite trail.
-    progress = local_frame / (HOLD_FRAMES + FADE_FRAMES)
+    progress = min(local_frame / (FRAMES_PER_SEASON + FADE_FRAMES - 1), 1.0)
     motions = (
         (0, 590, 46, 250, 105, -28),
         (1, 760, 105, 220, 66, 22),
@@ -73,9 +86,9 @@ def draw_autumn_leaves(frame: Image.Image, local_frame: int, leaves: list[Image.
         (3, 870, 176, 290, 44, 35),
     )
     for index, start_x, start_y, travel_x, travel_y, angle in motions:
-        sway = math.sin(local_frame * 0.82 + index * 1.7)
+        sway = math.sin(local_frame * 0.22 + index * 1.7)
         x = int(start_x + travel_x * progress + sway * 11)
-        y = int(start_y + travel_y * progress + math.cos(local_frame * 0.65 + index) * 8)
+        y = int(start_y + travel_y * progress + math.cos(local_frame * 0.17 + index) * 8)
         sprite = leaves[index]
         scale = 0.42
         sprite = sprite.resize(
@@ -102,57 +115,72 @@ def draw_snow(frame: Image.Image, local_frame: int) -> None:
 
 
 def build_frames(
-    backgrounds: dict[str, Image.Image], character: Image.Image, leaves: list[Image.Image]
+    backgrounds: dict[str, Image.Image],
+    character: Image.Image,
+    blink_character: Image.Image,
+    leaves: list[Image.Image],
 ) -> tuple[list[Image.Image], list[int]]:
     frames: list[Image.Image] = []
-    durations: list[int] = []
 
-    for index, season in enumerate(SCENES):
-        next_season = SCENES[(index + 1) % len(SCENES)]
+    for season_index, season in enumerate(SCENES):
+        next_season = SCENES[(season_index + 1) % len(SCENES)]
 
-        if season in ("spring", "summer"):
-            # Static daylight plates need one longer hold, not duplicate GIF frames.
-            frames.append(make_scene(season, 0, backgrounds, character, leaves))
-            durations.append(HOLD_FRAMES * FRAME_DURATION_MS)
-        else:
-            for local_frame in range(HOLD_FRAMES):
-                frames.append(make_scene(season, local_frame, backgrounds, character, leaves))
-                durations.append(FRAME_DURATION_MS)
+        for segment_frame in range(HOLD_FRAMES):
+            current_character = (
+                blink_character
+                if BLINK_START_FRAME <= segment_frame < BLINK_START_FRAME + BLINK_DURATION_FRAMES
+                else character
+            )
+            # The first six seasonal motion samples are visible during the incoming fade.
+            phase_frame = FADE_FRAMES + segment_frame
+            frames.append(make_scene(season, phase_frame, backgrounds, current_character, leaves))
 
         for step in range(FADE_FRAMES):
-            from_frame = make_scene(
-                season, HOLD_FRAMES + step, backgrounds, character, leaves
+            segment_frame = HOLD_FRAMES + step
+            current_character = (
+                blink_character
+                if BLINK_START_FRAME <= segment_frame < BLINK_START_FRAME + BLINK_DURATION_FRAMES
+                else character
             )
-            to_frame = make_scene(next_season, step, backgrounds, character, leaves)
-            blend = (step + 1) / (FADE_FRAMES + 1)
+            from_frame = make_scene(
+                season,
+                FRAMES_PER_SEASON + step,
+                backgrounds,
+                current_character,
+                leaves,
+            )
+            to_frame = make_scene(
+                next_season, step, backgrounds, current_character, leaves
+            )
+            blend = (step + 1) / FADE_FRAMES
             frames.append(Image.blend(from_frame, to_frame, blend))
-            durations.append(FRAME_DURATION_MS)
 
-    assert len(frames) == len(durations)
+    assert len(frames) == FRAMES_PER_SEASON * len(SCENES)
+    durations = distribute_frame_durations(len(frames), LOOP_DURATION_MS)
     return frames, durations
 
 
-def fit_loop_duration(durations: list[int], target_ms: int) -> list[int]:
-    """Scale frame delays to an exact loop duration in GIF's 10 ms time units."""
-    if target_ms <= 0 or target_ms % GIF_TIME_QUANTUM_MS:
-        raise ValueError(f"target_ms must be a positive multiple of {GIF_TIME_QUANTUM_MS}")
-
-    source_ticks = [max(1, duration // GIF_TIME_QUANTUM_MS) for duration in durations]
-    source_total = sum(source_ticks)
-    target_ticks = target_ms // GIF_TIME_QUANTUM_MS
-
-    scaled = [divmod(ticks * target_ticks, source_total) for ticks in source_ticks]
-    output_ticks = [base for base, _ in scaled]
-    remainder = target_ticks - sum(output_ticks)
-    order = sorted(
-        range(len(durations)),
-        key=lambda index: (scaled[index][1], -index),
-        reverse=True,
-    )
-    for index in order[:remainder]:
-        output_ticks[index] += 1
-
-    return [ticks * GIF_TIME_QUANTUM_MS for ticks in output_ticks]
+def distribute_frame_durations(frame_count: int, target_ms: int) -> list[int]:
+    """Spread exact GIF time units evenly across frames for a smooth loop."""
+    if frame_count <= 0:
+        raise ValueError("frame_count must be positive")
+    if target_ms <= 0 or target_ms % FRAME_TIME_QUANTUM_MS:
+        raise ValueError(
+            f"target_ms must be a positive multiple of {FRAME_TIME_QUANTUM_MS}"
+        )
+    total_ticks = target_ms // FRAME_TIME_QUANTUM_MS
+    base_ticks, extra_ticks = divmod(total_ticks, frame_count)
+    durations: list[int] = []
+    accumulator = 0
+    for _ in range(frame_count):
+        accumulator += extra_ticks
+        frame_ticks = base_ticks
+        if accumulator >= frame_count:
+            frame_ticks += 1
+            accumulator -= frame_count
+        durations.append(frame_ticks * FRAME_TIME_QUANTUM_MS)
+    assert sum(durations) == target_ms
+    return durations
 
 
 def save_contact_sheet(
@@ -226,9 +254,8 @@ def main() -> None:
     if not 32 <= args.colors <= 256:
         parser.error("--colors must be between 32 and 256")
 
-    backgrounds, character, leaves = load_layers(args.asset_dir)
-    frames, durations = build_frames(backgrounds, character, leaves)
-    durations = fit_loop_duration(durations, LOOP_DURATION_MS)
+    backgrounds, character, blink_character, leaves = load_layers(args.asset_dir)
+    frames, durations = build_frames(backgrounds, character, blink_character, leaves)
     save_gif(frames, durations, args.output, width=args.width, colors=args.colors)
     if args.contact_sheet:
         save_contact_sheet(args.contact_sheet, backgrounds, character, leaves)
